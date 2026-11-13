@@ -11,7 +11,7 @@ Este ecossistema é composto por um conjunto de projetos modulares que trabalham
 Os projetos estão organizados por domínios de dados e funções arquiteturais:
 
 ### Domínios de Dados
-*   **IBGE/SIDRA:** `sidra-fetcher`, `sidra-sql`, `sidra-pipelines`
+*   **IBGE/SIDRA:** `ibge-sidra-fetcher`, `sidra-sql`, `sidra-pipelines`
 *   **DATASUS & INEP:** `datasus-fetcher`, `inep-fetcher`
 *   **Fiscais e Tesouro:** `tesouro-direto-fetcher`, `rtn-fetcher`, `rfb-cnpj-fetcher`
 *   **Banco Central:** `bcb-sgs-fetcher` (SGS — séries temporais)

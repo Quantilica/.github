@@ -10,7 +10,7 @@ Obrigado pelo seu interesse em contribuir! A Quantilica é uma iniciativa aberta
 
 ### 1. Reportando Bugs
 Se um coletor parou de funcionar porque o governo mudou a URL:
-- Abra uma **Issue** no repositório específico (ex: `sidra-fetcher`).
+- Abra uma **Issue** no repositório específico (ex: `ibge-sidra-fetcher`).
 - Use o template **Bug Report**.
 
 ### 2. Sugerindo Novas Fontes

@@ -7,7 +7,7 @@ body:
     id: fonte
     attributes:
       label: Fonte
-      description: "Nome do fetcher (ex.: anac-fetcher, sidra-fetcher, comex-fetcher)"
+      description: "Nome do fetcher (ex.: anac-fetcher, ibge-sidra-fetcher, comex-fetcher)"
       placeholder: anac-fetcher
     validations:
       required: true

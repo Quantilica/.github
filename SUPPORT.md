@@ -3,7 +3,7 @@
 ## Onde buscar ajuda
 
 ### Bugs e comportamento incorreto
-Abra uma **Issue** no repositório do pacote afetado (ex: `github.com/Quantilica/sidra-fetcher/issues`).
+Abra uma **Issue** no repositório do pacote afetado (ex: `github.com/Quantilica/ibge-sidra-fetcher/issues`).
 
 Use o template **Bug Report** e inclua:
 - Versão do Python e do pacote
@@ -14,7 +14,7 @@ Use o template **Bug Report** e inclua:
 Use o **GitHub Discussions** do repositório relevante. Para dúvidas que atravessam múltiplos pacotes, abra em [`Quantilica/.github/discussions`](https://github.com/orgs/Quantilica/discussions).
 
 ### Novas fontes de dados
-Abra uma **Issue** usando o template **Feature Request / Nova Fonte** no repositório mais próximo do domínio (ex: `sidra-fetcher` para dados IBGE).
+Abra uma **Issue** usando o template **Feature Request / Nova Fonte** no repositório mais próximo do domínio (ex: `ibge-sidra-fetcher` para dados IBGE).
 
 ## Expectativas de resposta
 

@@ -11,7 +11,7 @@ assignees: ''
 Uma explicação clara e concisa do que aconteceu. O download falhou? O schema mudou?
 
 **Como reproduzir**
-Qual comando você executou? (Ex: `uv run sidra-fetcher --agregado 7060`)
+Qual comando você executou? (Ex: `uv run ibge-sidra-fetcher --agregado 7060`)
 
 **Logs do `quantilica-core`**
 Se possível, cole aqui o log de erro gerado.
