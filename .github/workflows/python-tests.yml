@@ -1,0 +1,285 @@
+# Workflow reutilizável de testes para os fetchers e as bibliotecas Python da
+# Quantilica. Cada repositório tem um `test.yml` curto que chama este arquivo
+# (`uses: Quantilica/.github/.github/workflows/python-tests.yml@<SHA>`).
+#
+# O que ele decide pelo evento do CHAMADOR (`github.event_name`/`github.ref`):
+# - push em branch e pull_request: matriz reduzida (`python-versions-quick`, a
+#   menor e a maior versão suportadas);
+# - push de tag, schedule e workflow_dispatch: matriz completa (`python-versions`);
+# - zizmor: só quando `.github/workflows/**` mudou no push/PR; sempre na tag, no
+#   agendamento e no dispatch.
+#
+# Concorrência e filtro de caminhos ficam no chamador: um workflow reutilizável
+# não controla os gatilhos do chamador.
+name: Python tests
+
+on:
+  workflow_call:
+    inputs:
+      python-versions:
+        description: Matriz completa (tag, semanal, dispatch), como array JSON.
+        type: string
+        default: '["3.12","3.13"]'
+      python-versions-quick:
+        description: >-
+          Matriz de push/PR, como array JSON: a menor e a maior versão de
+          `python-versions`. Vazio: usa `python-versions`.
+        type: string
+        default: ""
+      groups:
+        description: Grupos de dependência do `uv sync`, separados por espaço.
+        type: string
+        default: dev
+      extras:
+        description: Extras do `uv sync`, separados por espaço (vazio = nenhum).
+        type: string
+        default: ""
+      apt-packages:
+        description: Pacotes de sistema (apt), separados por espaço (só no Linux).
+        type: string
+        default: ""
+      apt-packages-fallback:
+        description: Pacotes tentados se a instalação de `apt-packages` falhar.
+        type: string
+        default: ""
+      env-vars:
+        description: Variáveis de ambiente extras, uma `NOME=valor` por linha.
+        type: string
+        default: ""
+      ruff-paths:
+        description: Caminhos do `ruff check` e do `ruff format --check`.
+        type: string
+        default: src/ tests/
+      coverage:
+        description: Roda o pytest com `--cov --cov-report=term-missing`.
+        type: boolean
+        default: true
+      pytest-args:
+        description: Argumentos extras do pytest (além de `--durations=10`).
+        type: string
+        default: ""
+      pyright:
+        description: "`off`, `informative` (não reprova) ou `blocking` (reprova)."
+        type: string
+        default: informative
+      pyright-with:
+        description: Instala o pyright na hora (`uv run --with pyright`).
+        type: boolean
+        default: false
+      windows-python:
+        description: Se preenchida, roda também no Windows com esta versão do Python.
+        type: string
+        default: ""
+      timeout-minutes:
+        description: Limite de tempo de cada job de teste.
+        type: number
+        default: 10
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (Python ${{ matrix.python }}${{ matrix.os == 'windows-latest' && ', Windows' || '' }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      # Completa em tag, agendamento e dispatch; reduzida em push de branch e PR.
+      # A matriz inteira vem de uma expressão (forma documentada); o `include` só
+      # acrescenta o Windows quando `windows-python` está preenchida.
+      matrix: >-
+        ${{ fromJSON(format('{{"os":["ubuntu-latest"],"python":{0},"include":{1}}}',
+        (github.event_name == 'schedule'
+        || github.event_name == 'workflow_dispatch'
+        || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')))
+        && inputs.python-versions
+        || (inputs.python-versions-quick || inputs.python-versions),
+        inputs.windows-python == '' && '[]'
+        || format('[{{"os":"windows-latest","python":"{0}"}}]', inputs.windows-python))) }}
+
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      # Pacotes de sistema que os testes exigem (ex.: 7-Zip, libarchive); sem eles
+      # os testes correspondentes seriam pulados em silêncio.
+      - name: Install system packages
+        if: inputs.apt-packages != '' && runner.os == 'Linux'
+        env:
+          PACKAGES: ${{ inputs.apt-packages }}
+          FALLBACK: ${{ inputs.apt-packages-fallback }}
+        run: |
+          valid='^[a-z0-9][a-z0-9.+: -]*$'
+          for list in "$PACKAGES" "$FALLBACK"; do
+            if [ -n "$list" ] && ! [[ "$list" =~ $valid ]]; then
+              echo "::error::lista de pacotes inválida: $list"
+              exit 1
+            fi
+          done
+          read -ra pkgs <<< "$PACKAGES"
+          sudo apt-get update
+          if sudo apt-get install -y "${pkgs[@]}"; then
+            exit 0
+          fi
+          if [ -n "$FALLBACK" ]; then
+            read -ra alt <<< "$FALLBACK"
+            sudo apt-get install -y "${alt[@]}"
+          else
+            exit 1
+          fi
+
+      # Uma NOME=valor por linha, visível a todos os passos seguintes do job.
+      - name: Set extra environment variables
+        if: inputs.env-vars != ''
+        env:
+          ENV_VARS: ${{ inputs.env-vars }}
+        run: |
+          while IFS= read -r line; do
+            [ -z "${line// /}" ] && continue
+            if ! [[ "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
+              echo "::error::env-vars: linha fora do formato NOME=valor: $line"
+              exit 1
+            fi
+            echo "$line" >> "$GITHUB_ENV"
+          done <<< "$ENV_VARS"
+
+      # Os repositórios de biblioteca e fetcher não versionam uv.lock: a chave do
+      # cache é o pyproject.toml.
+      - name: Install uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: |
+            **/pyproject.toml
+            **/uv.lock
+
+      - name: Set up Python ${{ matrix.python }}
+        env:
+          PYTHON_VERSION: ${{ matrix.python }}
+        run: uv python install "$PYTHON_VERSION"
+
+      # O índice Quantilica (GitHub Pages) já deu flake de DNS no runner
+      # (2026-08-23) e responde 503 intermitente a pacote que não hospeda
+      # (2026-11-15). Três tentativas removem o flake sem esconder erro real de
+      # resolução. Um único `uv sync`.
+      - name: Install dependencies
+        env:
+          PYTHON_VERSION: ${{ matrix.python }}
+          GROUPS_: ${{ inputs.groups }}
+          EXTRAS: ${{ inputs.extras }}
+        run: |
+          args=()
+          for g in $GROUPS_; do args+=(--group "$g"); done
+          for e in $EXTRAS; do args+=(--extra "$e"); done
+          for i in 1 2 3; do
+            if uv sync "${args[@]}" --python "$PYTHON_VERSION"; then
+              exit 0
+            fi
+            echo "::warning::uv sync falhou (tentativa $i/3); nova tentativa em 10s"
+            sleep 10
+          done
+          exit 1
+
+      # Cada `uv run` sem --no-sync re-resolve o ambiente e REMOVE os extras
+      # instalados no passo acima (anp, 2026-08-29). Todos os passos usam --no-sync.
+      - name: Lint with ruff
+        env:
+          RUFF_PATHS: ${{ inputs.ruff-paths }}
+        run: |
+          read -ra paths <<< "$RUFF_PATHS"
+          uv run --no-sync ruff check "${paths[@]}"
+          uv run --no-sync ruff format --check "${paths[@]}"
+
+      # Limiar de cobertura: [tool.coverage.report] fail_under no pyproject do repo.
+      - name: Run tests
+        env:
+          COVERAGE: ${{ inputs.coverage }}
+          PYTEST_ARGS: ${{ inputs.pytest-args }}
+        run: |
+          args=(--durations=10)
+          if [ "$COVERAGE" = true ]; then args+=(--cov --cov-report=term-missing); fi
+          read -ra extra <<< "$PYTEST_ARGS"
+          uv run --no-sync pytest "${args[@]}" "${extra[@]}"
+
+      - name: Type check with pyright
+        if: inputs.pyright != 'off'
+        continue-on-error: ${{ inputs.pyright != 'blocking' }}
+        env:
+          WITH_PYRIGHT: ${{ inputs.pyright-with }}
+        run: |
+          if [ "$WITH_PYRIGHT" = true ]; then
+            uv run --no-sync --with pyright pyright
+          else
+            uv run --no-sync pyright
+          fi
+
+  # Um job só: decide (via API, sem checkout) se algum workflow mudou e só então
+  # faz checkout e roda o zizmor. Sem job de planejamento antes dos testes, para
+  # não somar uma espera de fila ao caminho crítico.
+  zizmor:
+    name: Audit de workflows (zizmor)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+
+    steps:
+      - name: Decide se o zizmor roda
+        id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+          BEFORE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Sempre no agendamento, no dispatch e na tag; no push de branch e no PR,
+          # só se algum workflow (ou action local) mudou.
+          run=true
+          case "$EVENT" in
+            schedule | workflow_dispatch) ;;
+            push | pull_request)
+              case "$REF" in
+                refs/tags/*) ;;
+                *)
+                  if [ "$EVENT" = pull_request ]; then from="$PR_BASE"; to="$PR_HEAD"; else from="$BEFORE"; to="$SHA"; fi
+                  if [ -n "$from" ] && [ "${from//0/}" != "" ] \
+                    && files=$(gh api "repos/$REPO/compare/$from...$to" --paginate \
+                      --jq '.files[].filename' 2> /dev/null); then
+                    if ! printf '%s\n' "$files" | grep -Eq '^\.github/(workflows|actions)/|^\.github/zizmor\.ya?ml$'; then
+                      run=false
+                    fi
+                  else
+                    echo "::notice::Não deu para listar os arquivos alterados; o zizmor roda por segurança."
+                  fi
+                  ;;
+              esac
+              ;;
+          esac
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          echo "zizmor: $run"
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: steps.decide.outputs.run == 'true'
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        if: steps.decide.outputs.run == 'true'
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        with:
+          enable-cache: false
+
+      - name: Audit workflows with zizmor
+        if: steps.decide.outputs.run == 'true'
+        run: uvx zizmor --no-online-audits --min-severity high .github/workflows
