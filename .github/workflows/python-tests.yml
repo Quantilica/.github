@@ -4,7 +4,7 @@
 #
 # O que ele decide pelo evento do CHAMADOR (`github.event_name`/`github.ref`):
 # - push em branch e pull_request: matriz reduzida (`python-versions-quick`, a
-#   menor e a maior versão suportadas);
+#   menor e a maior versão estáveis; o 3.14 só entra na matriz completa);
 # - push de tag, schedule e workflow_dispatch: matriz completa (`python-versions`);
 # - zizmor: só quando `.github/workflows/**` mudou no push/PR; sempre na tag, no
 #   agendamento e no dispatch.
@@ -17,15 +17,20 @@ on:
   workflow_call:
     inputs:
       python-versions:
-        description: Matriz completa (tag, semanal, dispatch), como array JSON.
+        description: >-
+          Matriz completa (tag, semanal, dispatch), como array JSON. O padrão
+          inclui o 3.14: a falha aparece na tag e no agendamento, sem travar o
+          push e o PR (que usam `python-versions-quick`).
         type: string
-        default: '["3.12","3.13"]'
+        default: '["3.12","3.13","3.14"]'
       python-versions-quick:
         description: >-
-          Matriz de push/PR, como array JSON: a menor e a maior versão de
-          `python-versions`. Vazio: usa `python-versions`.
+          Matriz de push/PR, como array JSON. O padrão é a menor e a maior
+          versão ESTÁVEL de `python-versions` (3.12 e 3.13). Quem muda
+          `python-versions` para um conjunto que não contém essas duas deve
+          passar este também. Vazio: usa `python-versions` inteira.
         type: string
-        default: ""
+        default: '["3.12","3.13"]'
       groups:
         description: Grupos de dependência do `uv sync`, separados por espaço.
         type: string
