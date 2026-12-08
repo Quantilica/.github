@@ -33,8 +33,9 @@ Todos os nossos projetos são construídos sobre o [**`quantilica-core`**](https
 
 Estamos evoluindo para nos tornarmos a **Camada de Abstração de Dados (Data Access Layer)** definitiva para o Brasil:
 1.  **CLI Unificada:** [`quantilica-cli`](https://github.com/Quantilica/quantilica-cli) — interface única com descoberta de fetchers via plugins. *(Disponível na versão estável `v0.3+`)*
-2.  **Data Contracts:** Garantia de integridade e alerta automático de mudanças nas fontes.
-3.  **Unified Hub:** Portal para busca global e download de dados pré-processados.
+2.  **SDKs da API v2:** [`quantilica-sdk`](https://github.com/Quantilica/quantilica-sdk) — clientes oficiais em Python (`uv add quantilica-sdk`, módulo `quantilica.api`) e R (`pak::pak("Quantilica/quantilica-sdk/r")`).
+3.  **Data Contracts:** Garantia de integridade e alerta automático de mudanças nas fontes.
+4.  **Unified Hub:** Portal para busca global e download de dados pré-processados.
 
 ---
 
