@@ -9,6 +9,9 @@
 # - zizmor: só quando `.github/workflows/**` mudou no push/PR; sempre na tag, no
 #   agendamento e no dispatch.
 #
+# - piso (opcional, `piso: informative|blocking`): roda a suíte com as dependências
+#   diretas nas MENORES versões permitidas pelo pyproject (`lowest-direct`).
+#
 # Concorrência e filtro de caminhos ficam no chamador: um workflow reutilizável
 # não controla os gatilhos do chamador.
 name: Python tests
@@ -79,6 +82,15 @@ on:
         description: Limite de tempo de cada job de teste.
         type: number
         default: 10
+      piso:
+        description: >-
+          Testa o PISO das dependências diretas (`uv sync --resolution
+          lowest-direct --no-sources`, na menor versão do Python de
+          `python-versions`), em vez de só a versão mais nova. `off` (padrão),
+          `informative` (não reprova) ou `blocking` (reprova). Prova que o piso
+          declarado no `pyproject.toml` é suportado de fato.
+        type: string
+        default: "off"
 
 permissions:
   contents: read
@@ -224,6 +236,111 @@ jobs:
           else
             uv run --no-sync pyright
           fi
+
+  # Piso das dependências: a CI do job `test` resolve sempre a versão MAIS NOVA de
+  # cada dependência, então um piso (`quantilica-core>=0.19.0`) que o código já
+  # não suporta passa despercebido. Este job instala as dependências DIRETAS nas
+  # menores versões que o `pyproject.toml` permite (`--resolution lowest-direct`),
+  # sem as fontes do workspace (`--no-sources`), e roda a suíte. Se falhar, o piso
+  # declarado está baixo demais: suba-o até passar (a norma de `pyproject.toml`
+  # diz: o piso é a menor versão com a qual a suíte passa).
+  piso:
+    name: Piso das dependências (lowest-direct)
+    if: inputs.piso != 'off'
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install system packages
+        if: inputs.apt-packages != ''
+        env:
+          PACKAGES: ${{ inputs.apt-packages }}
+          FALLBACK: ${{ inputs.apt-packages-fallback }}
+        run: |
+          valid='^[a-z0-9][a-z0-9.+: -]*$'
+          for list in "$PACKAGES" "$FALLBACK"; do
+            if [ -n "$list" ] && ! [[ "$list" =~ $valid ]]; then
+              echo "::error::lista de pacotes inválida: $list"
+              exit 1
+            fi
+          done
+          read -ra pkgs <<< "$PACKAGES"
+          sudo apt-get update
+          if sudo apt-get install -y "${pkgs[@]}"; then
+            exit 0
+          fi
+          if [ -n "$FALLBACK" ]; then
+            read -ra alt <<< "$FALLBACK"
+            sudo apt-get install -y "${alt[@]}"
+          else
+            exit 1
+          fi
+
+      - name: Set extra environment variables
+        if: inputs.env-vars != ''
+        env:
+          ENV_VARS: ${{ inputs.env-vars }}
+        run: |
+          while IFS= read -r line; do
+            [ -z "${line// /}" ] && continue
+            if ! [[ "$line" =~ ^[A-Za-z_][A-Za-z0-9_]*= ]]; then
+              echo "::error::env-vars: linha fora do formato NOME=valor: $line"
+              exit 1
+            fi
+            echo "$line" >> "$GITHUB_ENV"
+          done <<< "$ENV_VARS"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: |
+            **/pyproject.toml
+            **/uv.lock
+
+      - name: Set up Python (a menor da matriz)
+        env:
+          PYTHON_VERSION: ${{ fromJSON(inputs.python-versions)[0] }}
+        run: uv python install "$PYTHON_VERSION"
+
+      - name: Install dependencies at their floor
+        continue-on-error: ${{ inputs.piso != 'blocking' }}
+        env:
+          PYTHON_VERSION: ${{ fromJSON(inputs.python-versions)[0] }}
+          GROUPS_: ${{ inputs.groups }}
+          EXTRAS: ${{ inputs.extras }}
+        run: |
+          args=()
+          for g in $GROUPS_; do args+=(--group "$g"); done
+          for e in $EXTRAS; do args+=(--extra "$e"); done
+          for i in 1 2 3; do
+            if uv sync --resolution lowest-direct --no-sources "${args[@]}" --python "$PYTHON_VERSION"; then
+              exit 0
+            fi
+            echo "::warning::uv sync falhou (tentativa $i/3); nova tentativa em 10s"
+            sleep 10
+          done
+          exit 1
+
+      - name: Show the resolved floor versions
+        continue-on-error: true
+        run: uv pip list --format freeze | grep -iE '^(quantilica|polars|pyarrow|httpx|duckdb)' || true
+
+      - name: Run tests at the floor
+        continue-on-error: ${{ inputs.piso != 'blocking' }}
+        env:
+          PYTEST_ARGS: ${{ inputs.pytest-args }}
+        run: |
+          read -ra extra <<< "$PYTEST_ARGS"
+          uv run --no-sync pytest --durations=10 "${extra[@]}"
 
   # Um job só: decide (via API, sem checkout) se algum workflow mudou e só então
   # faz checkout e roda o zizmor. Sem job de planejamento antes dos testes, para
