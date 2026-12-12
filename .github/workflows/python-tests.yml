@@ -10,7 +10,10 @@
 #   agendamento e no dispatch.
 #
 # - piso (opcional, `piso: informative|blocking`): roda a suíte com as dependências
-#   diretas nas MENORES versões permitidas pelo pyproject (`lowest-direct`).
+#   diretas nas MENORES versões permitidas pelo pyproject (`lowest-direct`), em
+#   CADA versão do Python da matriz do evento (a mesma escolha do job `test`: a
+#   completa na tag/agendamento/dispatch, a rápida no push/PR). Um piso sem roda
+#   para o Python novo (ex.: `pyarrow>=15` no 3.13) só aparece rodando o piso nele.
 #
 # Concorrência e filtro de caminhos ficam no chamador: um workflow reutilizável
 # não controla os gatilhos do chamador.
@@ -85,9 +88,11 @@ on:
       piso:
         description: >-
           Testa o PISO das dependências diretas (`uv sync --resolution
-          lowest-direct --no-sources`, na menor versão do Python de
-          `python-versions`), em vez de só a versão mais nova. `off` (padrão),
-          `informative` (não reprova) ou `blocking` (reprova). Prova que o piso
+          lowest-direct --no-sources`) em cada versão do Python da matriz do
+          evento (a mesma do job `test`: `python-versions` na tag, no
+          agendamento e no dispatch; `python-versions-quick` no push e no PR),
+          em vez de só a versão mais nova. `off` (padrão), `informative` (não
+          reprova) ou `blocking` (reprova), valendo por versão. Prova que o piso
           declarado no `pyproject.toml` é suportado de fato.
         type: string
         default: "off"
@@ -244,8 +249,12 @@ jobs:
   # sem as fontes do workspace (`--no-sources`), e roda a suíte. Se falhar, o piso
   # declarado está baixo demais: suba-o até passar (a norma de `pyproject.toml`
   # diz: o piso é a menor versão com a qual a suíte passa).
+  # Roda em cada versão da matriz do evento (a mesma escolha do job `test`): um
+  # piso que não tem roda para o Python novo (ex.: `pyarrow>=15` no 3.13) só
+  # falha rodando nele. O `continue-on-error` é dos passos, então no modo
+  # informativo cada versão fica verde e o aviso aparece no passo que falhou.
   piso:
-    name: Piso das dependências (lowest-direct)
+    name: Piso das dependências (Python ${{ matrix.python }})
     if: inputs.piso != 'off'
     runs-on: ubuntu-latest
     timeout-minutes: ${{ inputs.timeout-minutes }}
@@ -254,6 +263,16 @@ jobs:
     defaults:
       run:
         shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        python: >-
+          ${{ fromJSON(
+          (github.event_name == 'schedule'
+          || github.event_name == 'workflow_dispatch'
+          || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')))
+          && inputs.python-versions
+          || (inputs.python-versions-quick || inputs.python-versions)) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -306,15 +325,15 @@ jobs:
             **/pyproject.toml
             **/uv.lock
 
-      - name: Set up Python (a menor da matriz)
+      - name: Set up Python ${{ matrix.python }}
         env:
-          PYTHON_VERSION: ${{ fromJSON(inputs.python-versions)[0] }}
+          PYTHON_VERSION: ${{ matrix.python }}
         run: uv python install "$PYTHON_VERSION"
 
       - name: Install dependencies at their floor
         continue-on-error: ${{ inputs.piso != 'blocking' }}
         env:
-          PYTHON_VERSION: ${{ fromJSON(inputs.python-versions)[0] }}
+          PYTHON_VERSION: ${{ matrix.python }}
           GROUPS_: ${{ inputs.groups }}
           EXTRAS: ${{ inputs.extras }}
         run: |
