@@ -5,7 +5,7 @@
 ### Bugs e comportamento incorreto
 Abra uma **Issue** no repositório do pacote afetado (ex: `github.com/Quantilica/ibge-sidra-fetcher/issues`).
 
-Use o template **Bug Report** e inclua:
+Use o template **Reportar Bug** e inclua:
 - Versão do Python e do pacote
 - Comando ou código que reproduz o problema
 - Mensagem de erro completa (log do `quantilica-core` quando disponível)
